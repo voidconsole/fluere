@@ -32,6 +32,13 @@ canvas {
     height: 100vh;
 }
 
+#box-overlay {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 100;
+}
+
 #toggle-btn {
     position: fixed;
     top: 14px;

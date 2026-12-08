@@ -145,6 +145,7 @@ class Wall {
 		particles[particles.length - 1].display()
 		particles.push(new Particle(anchorSize, this.end, new Vector(0, 0), 1, true))
 		particles[particles.length - 1].display()
+		this.momentum = new Vector(0,0)
 	}
 
 	display() {
@@ -181,6 +182,7 @@ class Wall {
 			if (velocityIntoWall < 0) {
 				let delta = ops.scale(this.normal, 2 * ops.dot(particle.velocity, this.normal))
 				particle.velocity.sub(delta)
+				this.momentum.add(ops.scale(delta, particle.mass)) // impulse handed to the wall
 			}
 			particle.lastcontact = this
 			return
@@ -210,6 +212,7 @@ class Wall {
 		if (velocityIntoWall < 0) {
 			let delta = ops.scale(normal, 2 * velocityIntoWall)
 			particle.velocity.sub(delta)
+			this.momentum.add(ops.scale(delta, particle.mass)) // impulse handed to the wall
 		}
 		particle.lastcontact = this
 	}
@@ -303,6 +306,9 @@ class Particle {
 				let delta = ops.scale(normal, projection)
 				this.velocity.sub(ops.scale(delta, (harmonic / this.mass)))
 				other.velocity.add(ops.scale(delta, (harmonic / other.mass)))
+				// a rigid anchor has infinite mass so its velocity never changes, but it still absorbs the impulse
+				if (other.rigid) absorbedMomentum.add(ops.scale(delta, harmonic))
+				if (this.rigid) absorbedMomentum.sub(ops.scale(delta, harmonic))
 				this.lastcontact = other
 				other.lastcontact = this
 				collisions += 1
@@ -356,7 +362,52 @@ class Grid {
 		}
 	}
 
-// Initialize a global grid with a cell size of 80 pixels
+//units are simulation units (pixels, frames); Boltzmann constant k = 1.
+class Metrics {
+	// total mass / box area
+	massDensity(inside, box) {
+		let mass = 0
+		for (const p of inside) mass += p.mass
+		return mass / (box.w * box.h)
+	}
+	// speed of the mass-weighted average velocity (the drift of the whole group)
+	bulkVelocity(inside) {
+		const u = Metrics.drift(inside)
+		return Math.hypot(u.x, u.y)
+	}
+	// average kinetic energy per particle measured in the drift frame (2D: kT = mean of 1/2 m c^2)
+	temperature(inside) {
+		if (!inside.length) return 0
+		return Metrics.thermalEnergy(inside) / inside.length
+	}
+	// ideal gas pressure in 2D: P = N k T / A = (total thermal energy) / area
+	pressure(inside, box) {
+		return Metrics.thermalEnergy(inside) / (box.w * box.h)
+	}
+	// packing fraction: fraction of the box area covered by particle discs, sum(pi r^2) / A
+	packingFraction(inside, box) {
+		let covered = 0
+		for (const p of inside) covered += Math.PI * p.radius ** 2
+		return covered / (box.w * box.h)
+	}
+
+	static drift(inside) { // mass-weighted mean velocity vector
+		let mass = 0, px = 0, py = 0
+		for (const p of inside) {
+			mass += p.mass
+			px += p.mass * p.velocity.x
+			py += p.mass * p.velocity.y
+		}
+		return mass ? new Vector(px / mass, py / mass) : new Vector(0, 0)
+	}
+	static thermalEnergy(inside) { // sum of 1/2 m |v - drift|^2, i.e. kinetic energy with the bulk motion removed
+		const u = Metrics.drift(inside)
+		let e = 0
+		for (const p of inside) e += 0.5 * p.mass * ((p.velocity.x - u.x) ** 2 + (p.velocity.y - u.y) ** 2)
+		return e
+	}
+}
+
 
 let thisWorld = null
 let collisions = 0
@@ -364,6 +415,7 @@ let isPaused = false
 let worldLoading = false
 let particles = []
 let walls = []
+let absorbedMomentum = new Vector(0, 0) // impulse taken by wall anchors and screen-edge reflections
 let anchor = 4
 let pathdensity = 50
 let pathAnchor = 4
@@ -392,6 +444,12 @@ function totalMomentum() {
 		momentumX += p.velocity.x * p.mass
 		momentumY += p.velocity.y * p.mass
 	}
+	for (let w of walls) { // momentum the walls have absorbed, so the total stays constant
+		momentumX += w.momentum.x
+		momentumY += w.momentum.y
+	}
+	momentumX += absorbedMomentum.x
+	momentumY += absorbedMomentum.y
 	return [momentumX, momentumY]
 }
 
@@ -475,6 +533,7 @@ function triangulate(colliders, contraints) {
 
 function initWalls() {
 	walls = []
+	absorbedMomentum = new Vector(0, 0)
 	// if(thisWorld.containX) {
 	// 	walls.push(new Wall(new Vector(-1, 0), new Vector(-1, window.innerHeight)))
 	// 	walls.push(new Wall(new Vector(window.innerWidth + 1, 0), new Vector(window.innerWidth + 1, window.innerHeight)))
@@ -586,10 +645,14 @@ function draw() {
 	background(4, 8, 12)
 	if (!thisWorld || worldLoading) return
 	triangulate(particles, walls)
+	if (boxes.length) {
+		measureBoxes()
+		if (typeof handleBoxes === "function") handleBoxes("frame") // ui.js draws it
+	}
 }
 
 function startSimulation(world) {
-	console.log("Warning: Momentum will not be conserved if walls are enabled")
+	console.log("Note: momentum handed to walls/anchors/edges is tallied, so totalMomentum() includes it")
 	const changingWorld = thisWorld !== world
 	if (changingWorld) {
 		clearShapeWalls()
@@ -647,6 +710,31 @@ function updatePlayPauseBtn() {
 }
 function windowResized() {
 	resizeCanvas(window.innerWidth, window.innerHeight)
+	if (typeof handleBoxes === "function") handleBoxes("resize")
+}
+
+
+
+let boxes = []
+const boxMetrics = [
+	{ label: "ρ", fn: Metrics.prototype.massDensity },
+	{ label: "v", fn: Metrics.prototype.bulkVelocity },
+	{ label: "T", fn: Metrics.prototype.temperature },
+	{ label: "P", fn: Metrics.prototype.pressure },
+	{ label: "φ", fn: Metrics.prototype.packingFraction },
+]
+function measureBoxes() {
+	for (const b of boxes) {
+		const inside = []
+		const x2 = b.x + b.w, y2 = b.y + b.h
+		for (let i = 0; i < particles.length; i++) {
+			const p = particles[i]
+			if (p.rigid) continue // skip anchors
+			if (p.position.x >= b.x && p.position.x <= x2 && p.position.y >= b.y && p.position.y <= y2) inside.push(p)
+		}
+		for (let k = 0; k < boxMetrics.length; k++) b.vals[k] = boxMetrics[k].fn(inside, b)
+		b.drift = Metrics.drift(inside) // bulk velocity vector, drawn as the arrow
+	}
 }
 
 let interactionsInit = false;
@@ -663,12 +751,18 @@ function handleInteractions() {
 			dragged = false
 			return
 		}
+		if (e.ctrlKey) { // ctrl + drag: measurement box
+			start = null
+			dragged = false
+			return
+		}
 		start = new Vector(e.clientX, e.clientY)
 		dragged = false
 	})
 	document.addEventListener("mousemove", () => {
 		dragged = true
 	})
+
 	window.addEventListener("mouseup", (e) => {
 		if (!start || !dragged) { start = null; return }
 		const end = new Vector(e.clientX, e.clientY)
@@ -710,6 +804,7 @@ function applyConstraint(particle, constraint, axis, wrapTarget) {
 		return
 	}
 	if (constraint === "reflect") {
+		absorbedMomentum[axis] += 2 * particle.mass * particle.velocity[axis] // screen edge takes the impulse
 		particle.velocity[axis] = -particle.velocity[axis]
 		// Avoid treating the reflected position as a new frame-long movement
 		particle.ghost.x = particle.position.x

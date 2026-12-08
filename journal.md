@@ -1,4 +1,127 @@
-## Fluid Engine Issues
+## added regional quantitiative analysis tool
+
+so far everything in the engine has been eyeballed. i look at the colours, i say "that looks like a shock", and thats the whole measurement. i wanted to actually read numbers off the fluid, so i added boxes. hold ctrl, drag, and a dashed rectangle appears. you can draw as many as you want, esc clears them. everything outside the boxes is tinted darker so the inside stands out, and each box gets a small readout with 5 numbers: ρ, v, T, P and φ, plus an arrow showing which way the bulk of the fluid is moving.
+
+i kept the the rule for a box simple: a particle belongs to it if its centre is inside. every frame, for every box, one pass over the particles collects the ones inside, skipping the rigid anchors, and hands that list (and the box) to a function that returns one number. no boxes, no cost, the draw loop just returns on the first line. with boxes its O(N) per box.
+
+the whole thing lives in one function now, handleBoxes(action, e), the actions are "down", "move", "up", "cancel", "clear", "frame", "resize". the input actions just update state, and then every action falls through to the same drawing code at the bottom.
+
+
+for the state variables i went with the following:
+
+all in sim units (pixels, frames) with boltzmann k = 1.
+
+ρ, mass density. total mass over box area: ρ = Σm / A.
+this should give a good measure of compression and expansion in flows. 
+
+φ, packing fraction. this is the one the packing experiments need. it is the fraction of the box covered by discs: φ = Σπr² / A. the upper limit comes from the hexagonal lattice. with spacing d, each disc owns a hexagonal cell of area (√3/2)d², while the disc itself is πd²/4, so
+
+$φ_max = (πd²/4) / ((√3/2)d²) = π / (2√3) = 0.9069$
+
+so if a box in a crystal reads above 0.9069 something is overlapping, and a perfectly packed container reads below it because the walls waste some area.
+this is mainly for the lattice and crystal experiments
+
+
+v, bulk velocity. the velocity of the centre of mass: u = Σ m v / Σ m. mass weighted because total momentum is p = Σ m v = M u, so u is the single velocity that carries the same momentum as the whole group. an unweighted average would be wrong the moment masses differ (like in swarm walk; its a rare case, but doesnt hurt to fix it). the box shows its magnitude as a number and its direction as the arrow placed at the center for better visualization. 
+
+T, temperature. temperature should only count random motion, not a flow. a jet moving at 20 px/frame is not hot. so split every velocity into the bulk part and the rest: v = u + c, where c is the velocity relative to the bulk, called the peculiar velocity. then the kinetic energy splits cleanly:
+
+Σ½m v² = Σ½m(u + c)² = ½Mu² + u·Σmc + Σ½m c² 
+the cross term is u · Σ m c, and Σ m c = Σ m v − M u = 0 by the definition of u, so it vanishes. what remains is bulk energy plus thermal energy Σ½m c². equipartition says every quadratic degree of freedom carries ½kT, and in 2d there are 2, so ⟨½ m c²⟩ = kT, and
+
+T = Σ½m c² / N
+
+P, pressure. i derived this from the wall bounce i already have. take a wall, with particles of number density n (per area). a particle moving into the wall with velocity component vx hands it an impulse 2mvx when it bounces. in time dt, the particles that reach a stretch of wall of length ℓ are the ones in a slab of thickness vx·dt, so there are n·vx·dt·ℓ of them. only half the particles move toward the wall, so
+
+force per length = ½ · n · ⟨2m vx · vx⟩ = n m ⟨vx²⟩
+
+in 2d and isotropic, ⟨vx²⟩ = ⟨c²⟩/2, so P = n m ⟨c²⟩ / 2 = n ⟨½mc²⟩ = n k T = N k T / A. in code that is just the thermal energy over the area, same helper as T.
+
+
+during my thermodynamics diploma i had derived temperature and pressure from the rms of the velocities of the particles for 3 dimensions by assuming energy splits in 3 dimensions, so for this i simply had to interpolate for 2 dimensions by splitting in 2. 
+
+this is the ideal gas pressure though, it counts only the motion. my particles have size and push each other when they collide, which adds a term that grows with φ (for hard discs its something like 1 + 2φg, where g is the pair correlation at contact). so at low φ the box reading is right, at high φ it undershoots. if i need the real thing the exact way is the wall impulse per time per length, i would need to derive the non ideal pressure. I'll keep this for when I'm adding cohesivity, for then too i cannot rely on ideal gas pressure. 
+
+so after i added the region analysis tool the first thing i did was analyse regions of the airfoil. then was the happiest moment of my month, for I can, for the first time, actually say that I witnessed fluid emerging (albeit an ideal kinetic gas for now) with quantitative data than justifying it by looks or by qualitative behaviour. in the parameters, rho is mass density, P is pressure, T temperature, v for bulk velocity and phi for lattice packing percentage. 
+
+[20261204230001](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470387655-0552l2.bin)
+
+[20261204230320](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470391542-735vf4.bin)
+
+[20261205110347](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470395523-ejmx9p.bin)
+
+[20261205110510](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470398950-0238ie.bin)
+
+[20261205111351](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470403218-g3h6va.bin)
+
+[20261205111914](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470406184-xbwdlz.bin)
+
+[20261205111955](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470409568-idzip9.bin)
+
+[20261205112231](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470412640-ycfgn7.bin)
+
+[20261205112259](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470415713-176cfj.bin)
+
+[20261205112315](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/05/175-1796470418886-lp9d3i.bin)
+
+
+
+i also added a stored momentum property to the walls so that energy and momentum remain conserved even when there are walls, and i fixed the random() bias in a few experiments.
+i changed the name for the UI file from menu to ui for it suits better now.
+
+a few other things i should do are:
+- add an order parameter because packing percent alone is not enough to differentiate between an ordered crystal and a packed mess.
+- ways to measure divergence, curls and Laplacian. for curl and Laplacian, perhaps a small circular analysis region which spawns when control clicked. curl especially could help determine the vorticity around a point. perhaps measure and derive navier stokes relations from that data?
+
+
+
+_Sat, Dec 5, 05:03 PM_
+
+---
+
+## total containment and shape packing
+_Nov 25, 06:06 PM_
+
+
+with the tunnelling fixed, i have attained total containment at last.[Fluid Engine and 1 more page - Personal - Microsoft_ Edge 2026-11-25 16-01-03.mp4](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/172-1795610184501-vgkwby.mp4)
+
+to do this i just imported an svg of a circle. and i realized a very cool trick, I could just decrease the number of sides and it would iterate through all the regular polygons. A fun experiment I had to do was try to packing, which i did by using the code from crystal lattice and changing it to one source and reducing particle count and size. I tried various shapes, which was quite easy with the svg. in most shapes they formed hexagonal arrangements with fault lines or vacancy defects in them. a circle was particularly interesting because occasionally they settled in radial arrangements.  
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/172-1795610194035-n3svle.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/172-1795610195998-wa9la5.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/172-1795610199235-n3fbn9.png)
+a strange thing i noticed was that in a circle when i resized it by making smaller and bigger, the initially radially explosive gained a net curl, some sort of angular momentum about the svg circles center. 
+this was much more dramatic when i increased the anchor size and then rotated the circle, and the walls started acting like a rough surface pulling along other particles. 
+
+<img width="1068" height="846" alt="image" src="https://github.com/user-attachments/assets/e80a897a-7cf3-4422-b3aa-bf8d0728ec0d" />
+https://youtu.be/1n2U4mfvHfw
+
+
+
+i tried many shapes, and few of them settled, most of them didn't. Then I realized, of course, there has to be a certain number of particles for perfect packing, and the only things that could have been packed were triangles, hexagons, and rhombuses and these numbers were hexagonal numbers and triangular numbers. i just stretch and squeeze the svg to try get a tighter or different packing. 
+
+i had to adjust the size of the svg myself, by taking the hexgonal/triangular number, seeing the number of lattices that shouldve been on one side, and scaling the svg so that that many particles fit in it. sometimes for large number of particles, it often did not settle perfectly even if even the size and number was perfect, and i think thats just because they just settle onto other closer equilibria. to make them settle i just had to restart the explosion or rotate the hexagon.
+
+
+https://youtu.be/T1qiPZ7EfZg
+
+https://github.com/user-attachments/assets/7c4b9df0-5a43-4d9c-84b5-14876c0590b6
+https://github.com/user-attachments/assets/935d9b88-cc0e-4247-b204-7913f082439f
+
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/173-1795611403787-bbkqbg.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/173-1795611406890-zlb7cb.png)
+
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/173-1795611409264-xkgzsr.png)
+[this had perfect hexagonal number but wouldnt fit due to initial constraints]
+
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/173-1795611412706-3trzbi.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/173-1795611415933-dlf7rw.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/173-1795611418555-w1xunn.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/11/25/173-1795611421073-vc8yz9.png)
+
+
+ I think I'll make this a playable experiment as well.
+---
+
 
 ## finally, lastly eradicated tunnelling 
 Date: 20 November 2026 7:12 AM

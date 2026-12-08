@@ -687,3 +687,139 @@ window.addEventListener('DOMContentLoaded', () => {
 
 	bindShapeControls();
 });
+
+
+function handleBoxes(action, e) {
+	const s = handleBoxes.state || (handleBoxes.state = {
+		draft: null, from: null, canvas: null, ctx: null, drawn: false, w: 0, h: 0,
+	})
+	if ((action === "frame" || action === "move" || action === "up") && !boxes.length && !s.from) return
+
+	if (action === "clear") {
+		boxes.length = 0
+		s.from = s.draft = null
+	} else if (action === "down" || action === "move" || action === "up") {
+		if (action === "down") {
+			s.from = { x: e.clientX, y: e.clientY }
+			try { e.target.setPointerCapture(e.pointerId) } catch (err) { } // keep tracking off window
+			e.preventDefault()
+		}
+		if (!s.from) return
+		if (action === "move" && e.buttons === 0) action = "cancel" // release lost, finish the box
+		else s.draft = {
+			x: Math.min(s.from.x, e.clientX), y: Math.min(s.from.y, e.clientY),
+			w: Math.abs(e.clientX - s.from.x), h: Math.abs(e.clientY - s.from.y), vals: [],
+		}
+	}
+	if (action === "up" || action === "cancel") {
+		if (s.draft && s.draft.w > 3 && s.draft.h > 3) boxes.push(s.draft)
+		s.from = s.draft = null
+	}
+	const W = window.innerWidth, H = window.innerHeight
+	if (!boxes.length && !s.draft) {
+		if (s.drawn) { s.ctx.clearRect(0, 0, W, H); s.drawn = false }
+		return
+	}
+	if (!s.canvas) {
+		s.canvas = document.createElement("canvas")
+		s.canvas.id = "box-overlay"
+		document.body.appendChild(s.canvas)
+		s.ctx = s.canvas.getContext("2d")
+	}
+	if (s.w !== W || s.h !== H) { // (re)size for the window and the screen's pixel ratio
+		const dpr = window.devicePixelRatio || 1
+		s.canvas.width = W * dpr
+		s.canvas.height = H * dpr
+		s.ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+		s.w = W
+		s.h = H
+	}
+	s.drawn = true
+	const c = s.ctx
+	const all = s.draft ? boxes.concat(s.draft) : boxes
+	c.clearRect(0, 0, W, H)
+	c.fillStyle = "rgba(0, 0, 0, 0.5)"
+	c.fillRect(0, 0, W, H)
+	for (const b of all) c.clearRect(b.x, b.y, b.w, b.h) // tintexcept the insides
+
+	c.setLineDash([6, 4])
+	c.lineWidth = 1
+	c.strokeStyle = "rgba(255, 255, 255, 0.8)"
+	for (const b of all) c.strokeRect(b.x + 0.5, b.y + 0.5, b.w, b.h)
+
+	// bulk velocity arrow from the box centre: points along the drift, length scales with speed
+	const maxSpeed = typeof maxParticleSpeed === "number" && maxParticleSpeed > 0 ? maxParticleSpeed : 15
+	c.setLineDash([])
+	c.lineWidth = 1.5
+	c.lineCap = "round"
+	c.strokeStyle = c.fillStyle = "rgba(255, 255, 255, 0.85)"
+	for (const b of boxes) {
+		if (!b.drift) continue
+		const speed = Math.hypot(b.drift.x, b.drift.y)
+		const maxLen = 0.4 * Math.min(b.w, b.h)
+		if (speed < 0.01 || maxLen < 12) continue
+		const len = Math.max(10, Math.min(speed / maxSpeed, 1) * maxLen)
+		const ux = b.drift.x / speed, uy = b.drift.y / speed
+		const cx = b.x + b.w / 2, cy = b.y + b.h / 2
+		const tx = cx + ux * len, ty = cy + uy * len
+		c.beginPath()
+		c.moveTo(cx, cy)
+		c.lineTo(tx, ty)
+		c.stroke()
+		c.beginPath() // arrowhead
+		c.moveTo(tx, ty)
+		c.lineTo(tx - ux * 7 - uy * 4, ty - uy * 7 + ux * 4)
+		c.lineTo(tx - ux * 7 + uy * 4, ty - uy * 7 - ux * 4)
+		c.closePath()
+		c.fill()
+		c.beginPath() // origin dot
+		c.arc(cx, cy, 2, 0, Math.PI * 2)
+		c.fill()
+	}
+
+	c.font = '600 13px "JetBrains Mono", monospace'
+	c.textBaseline = "middle"
+	const lineH = 20, pad = 8, gap = 6
+	for (const b of boxes) {
+		const lines = boxMetrics.map((m, k) => {
+			const v = b.vals[k]
+			const a = Math.abs(v)
+			const text = typeof v !== "number" || !isFinite(v) ? "-" : a !== 0 && (a < 0.01 || a >= 10000) ? v.toExponential(2) : v.toFixed(2)
+			return m.label + " = " + text
+		})
+		let tw = 0
+		for (const t of lines) tw = Math.max(tw, c.measureText(t).width)
+		const pw = tw + pad * 2, ph = lines.length * lineH + pad
+		const clampX = Math.max(gap, Math.min(b.x, W - pw - gap))
+		const clampY = Math.max(gap, Math.min(b.y, H - ph - gap))
+		const spots = [ // above, below, right, left, and inside as a last resort
+			{ x: clampX, y: b.y - ph - gap, ok: b.y - ph - gap >= 0 },
+			{ x: clampX, y: b.y + b.h + gap, ok: b.y + b.h + gap + ph <= H },
+			{ x: b.x + b.w + gap, y: clampY, ok: b.x + b.w + gap + pw <= W },
+			{ x: b.x - pw - gap, y: clampY, ok: b.x - pw - gap >= 0 },
+		]
+		const spot = spots.find((p) => p.ok) || { x: b.x + gap, y: b.y + gap }
+		c.fillStyle = "rgba(7, 16, 24, 0.5)"
+		c.fillRect(spot.x, spot.y, pw, ph)
+		c.fillStyle = "#ffffff"
+		for (let k = 0; k < lines.length; k++) c.fillText(lines[k], spot.x + pad, spot.y + pad / 2 + lineH * (k + 0.5))
+	}
+}
+
+
+(function bindBoxControls() {
+	const isUI = (t) => !!(t && t.closest && t.closest('#panel, #toggle-btn'))
+	window.addEventListener("pointerdown", (e) => { if (e.ctrlKey && !isUI(e.target)) handleBoxes("down", e) })
+	window.addEventListener("pointermove", (e) => handleBoxes("move", e))
+	window.addEventListener("pointerup", (e) => handleBoxes("up", e))
+	window.addEventListener("pointercancel", () => handleBoxes("cancel"))
+	window.addEventListener("blur", () => handleBoxes("cancel"))
+	window.addEventListener("contextmenu", (e) => {
+		if (e.ctrlKey || (handleBoxes.state && handleBoxes.state.from)) e.preventDefault() // ctrl+click is a right click on macOS
+	})
+	window.addEventListener("keydown", (e) => {
+		const tag = (e.target && e.target.tagName) || ""
+		if (tag === "TEXTAREA" || (e.target && e.target.isContentEditable)) return
+		if (e.key === "Escape") handleBoxes("clear")
+	})
+})()
