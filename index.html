@@ -383,7 +383,7 @@
                             <code
                                 >new World(particleCount, particleGenerator,
                                 constrainX, constrainY, trail, wallCount,
-                                wallGenerator, shape, frameRate)</code
+                                wallGenerator, shape, frameRate, maxSpeed)</code
                             >
                         </p>
                         <ul>
@@ -422,6 +422,15 @@
                                 <code>frameRate</code> : simulation speed in
                                 frames per second (default 30).
                             </li>
+                            <li>
+                                <code>maxSpeed</code> : the speed that is drawn
+                                fully red (default: the slider, 15 at start).
+                                Set it to about the fastest particle you
+                                expect, so the colours spread over the whole
+                                blue to red range, for example 8 for the
+                                nozzle and 20 for the spray. The slider in the
+                                panel can still change it.
+                            </li>
                         </ul>
                     </section>
 
@@ -434,8 +443,9 @@
                         </p>
                         <ul>
                             <li>
-                                <code>"reflect"</code> : bounces particles back
-                                in, like a wall.
+                                <code>"reflect"</code> : a solid wall just
+                                outside that edge, particles bounce off it and
+                                stay fully on screen.
                             </li>
                             <li>
                                 <code>"wrap"</code> : particles exiting one edge
@@ -448,13 +458,19 @@
                             <li>
                                 an emit object :
                                 <code
-                                    >{ size, mass, velocity, rate, capacity
-                                    }</code
+                                    >{ size, mass, velocity, rate, capacity,
+                                    span, spread }</code
                                 >
                                 : spawns new particles inward from that edge at
-                                a random point along it, at
-                                <code>rate</code> particles/second, until
-                                <code>capacity</code> have been emitted.
+                                <code>rate</code> particles/second, moving at
+                                <code>velocity</code>. Particles that reach an
+                                emitting edge are deleted. The last three are
+                                optional:
+                                <code>capacity</code> stops the emitter after
+                                that many particles (default: never),
+                                <code>span</code> limits where along the edge it
+                                emits, and <code>spread</code> adds thermal
+                                motion.
                             </li>
                         </ul>
                         <p>
@@ -466,6 +482,97 @@
                             Any value you'd normally use for the whole axis (a
                             string or an emit object) works as a per-side value
                             too.
+                        </p>
+                    </section>
+
+                    <section class="modal-section">
+                        <h3>Regional emitters</h3>
+                        <p>
+                            By default an emitter spawns particles anywhere
+                            along its edge. Add
+                            <code>span: [a, b]</code> to emit only from that
+                            fraction of the edge, from 0 (the left or top end)
+                            to 1 (the right or bottom end). For example
+                            <code
+                                >left: { size: 18, velocity: 14, rate: 220, span:
+                                [0.35, 0.65] }</code
+                            >
+                            is a narrow jet from the middle of the left side,
+                            and a <code>span</code> of
+                            <code>[0.1, 0.55]</code> on the top edge feeds
+                            fluid in over the first half of the screen only.
+                        </p>
+                        <p>
+                            <code>spread</code> gives every emitted particle a
+                            random velocity component in ± that amount on top
+                            of <code>velocity</code>. Without it an emitter
+                            makes a cold beam; with it the gas has a
+                            temperature, which you need whenever the flow
+                            should be slower than the random motion (a
+                            subsonic gas, as in the nozzle).
+                        </p>
+                    </section>
+
+                    <section class="modal-section">
+                        <h3>Drawing walls</h3>
+                        <p>
+                            Click and drag anywhere on the canvas and let go:
+                            a straight wall is drawn from where you pressed to
+                            where you released. Particles bounce off it, and a
+                            wall that crosses another one gets a rigid anchor
+                            point at the crossing, so there are no gaps.
+                            Draw as many as you like, on top of any
+                            experiment. Restarting the world (R) clears the
+                            walls you drew.
+                        </p>
+                    </section>
+
+                    <section class="modal-section">
+                        <h3>Observation regions</h3>
+                        <p>
+                            Hold <code>Ctrl</code> and drag to draw a dashed
+                            rectangle. Everything outside the regions is
+                            darkened, and every region reads out five numbers
+                            for the particles whose centre is inside it
+                            (wall anchors are ignored), updated every frame:
+                        </p>
+                        <ul>
+                            <li>
+                                <code>ρ</code> : mass density, total mass over
+                                the area.
+                            </li>
+                            <li>
+                                <code>v</code> : bulk velocity, the mass
+                                weighted average velocity. The arrow in the
+                                middle of the region points along it, and its
+                                length grows with the speed.
+                            </li>
+                            <li>
+                                <code>T</code> : temperature, the average
+                                kinetic energy per particle after the bulk
+                                motion is removed (so a flow is not counted as
+                                heat).
+                            </li>
+                            <li>
+                                <code>P</code> : pressure, the ideal gas value
+                                N·T / area. It leaves out the push from
+                                collisions, so it reads low in a dense gas.
+                            </li>
+                            <li>
+                                <code>φ</code> : packing fraction, the part of
+                                the area covered by particles. The most that
+                                equal discs can reach is 0.9069 (a hexagonal
+                                crystal).
+                            </li>
+                        </ul>
+                        <p>
+                            Draw as many regions as you want, the readout
+                            sits outside each one wherever there is room.
+                            Press <code>Esc</code> to remove them all. To
+                            check continuity in a channel, draw a region over
+                            the full height at several positions and compare
+                            ρ·v·height, it is the same everywhere in a steady
+                            flow.
                         </p>
                     </section>
                 </div>

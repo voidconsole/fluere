@@ -230,6 +230,7 @@ class Particle {
 		this.trail = trail
 		this.lastcontact = null
 		this.ghost = new Vector(position.x, position.y)
+		this.id = Particle.nextId = (Particle.nextId || 0) + 1 // tie-break for equal sizes, see Grid.getNearby
 	}
 	display() {
 		if (typeof noStroke !== 'function') return
@@ -281,10 +282,11 @@ class Particle {
 		)
 		let hyp = ops.magnitude(difference)
 
-		// if (hyp === 0) { // prevent superposition
-		// 	difference = new Vector(Math.random() - 0.5, Math.random() - 0.5)
-		// 	hyp = ops.magnitude(difference)
-		// } /// RECONSIDER for wall crash
+		if (hyp === 0) { // two particles on exactly the same spot would give a NaN normal: nudge one by a hair
+			const a = Math.random() * 2 * Math.PI
+			difference = new Vector(Math.cos(a) * 1e-6, Math.sin(a) * 1e-6) //why not
+			hyp = 1e-6
+		}
 
 		let overlap = (hyp - (this.radius + other.radius)) / 2
 		if (overlap < 0) {
@@ -322,45 +324,38 @@ class Grid {
 	constructor(cellsize) {
 		this.cellsize = cellsize
 		this.map = new Map()
-		console.log(cellsize)
 	}
 	clear() {
 		this.map.clear()
-		console.log(cellsize)
-	}
-	getKey(x, y) {
-		const cx = Math.floor(x / this.cellsize)
-		const cy = Math.floor(y / this.cellsize)
-		return `${cx},${cy}`
 	}
 	insert(particle) {
-		const key = this.getKey(particle.position.x, particle.position.y)
-		if (!this.map.has(key)) {
-			this.map.set(key, [])
-		}
-		this.map.get(key).push(particle)
+		const key = Math.floor(particle.position.x / this.cellsize) + "," + Math.floor(particle.position.y / this.cellsize)
+		const cell = this.map.get(key)
+		if (cell) cell.push(particle)
+		else this.map.set(key, [particle])
 	}
-		getNearby(particle) {
-			const cx = Math.floor(particle.position.x / this.cellsize)
-			const cy = Math.floor(particle.position.y / this.cellsize)
-			const vstepx = Math.floor(particle.velocity.x / this.cellsize)
-			const vstepy = Math.floor(particle.velocity.y / this.cellsize)
-			const lowerx = Math.min(vstepx, -1)
-			const upperx = Math.max(1, vstepx)
-			const lowery = Math.min(vstepy, -1)
-			const uppery = Math.max(1, vstepy)
-			const neighbors = []
-			for (let x = lowerx; x <= upperx; x++) {
-				for (let y = lowery; y <= uppery; y++) {
-					const key = `${cx + x},${cy + y}`
-					if (this.map.has(key)) {
-						neighbors.push(...this.map.get(key))
-					}
+	getNearby(particle) {
+		const cs = this.cellsize
+		const reach = buffer * particle.size // contact distance with an equal or smaller particle is at most the size, +slack
+		const vx = particle.velocity.x, vy = particle.velocity.y
+		const x0 = Math.floor((particle.position.x - reach + Math.min(vx, 0)) / cs)
+		const x1 = Math.floor((particle.position.x + reach + Math.max(vx, 0)) / cs)
+		const y0 = Math.floor((particle.position.y - reach + Math.min(vy, 0)) / cs)
+		const y1 = Math.floor((particle.position.y + reach + Math.max(vy, 0)) / cs)
+		const neighbors = []
+		for (let x = x0; x <= x1; x++) {
+			for (let y = y0; y <= y1; y++) {
+				const cell = this.map.get(x + "," + y)
+				if (!cell) continue
+				for (let i = 0; i < cell.length; i++) {
+					const other = cell[i]
+					if (other.size < particle.size || (other.size === particle.size && other.id < particle.id)) neighbors.push(other)
 				}
 			}
-			return neighbors;
 		}
+		return neighbors
 	}
+}
 
 //units are simulation units (pixels, frames); Boltzmann constant k = 1.
 class Metrics {
@@ -424,7 +419,7 @@ let pathoffset = { transform: new Vector(window.innerWidth / 2, window.innerHeig
 let shapeWalls = []
 let shapeCornerParticles = []
 let cellsize = 0
-let buffer = 1.6 // cellsize is 1.6 times the largest particle diameter
+let buffer = 1.6 // slack on top of the contact distance
 let worldGrid = new Grid(100) // will be updated in initParticles
 // let emit = thisWorld.constrainX 
 
@@ -499,16 +494,9 @@ function triangulate(colliders, contraints) {
 	}
 
 	for (let i = 0; i < colliders.length; i++) {
-		const p1 = colliders[i];
-		const nearby = worldGrid.getNearby(p1);
-		for (let j = 0; j < nearby.length; j++) {
-			const p2 = nearby[j];
-			// Ensure each pair is only checked once and doesnt check against itself
-			if (p1 === p2) continue;
-			if (colliders.indexOf(p1) < colliders.indexOf(p2)) { // can compare array indices or use a lightweight identifier,  but checking id/reference ensures safety. Heres standard index check:
-				p1.collide(p2);
-			}
-		}
+		const p1 = colliders[i]
+		const nearby = worldGrid.getNearby(p1) // only smaller (or equal, lower id)
+		for (let j = 0; j < nearby.length; j++) p1.collide(nearby[j])
 	}
 	// Repeat final wall passes so a particle pushed through a corner is resolved again
 	for (let pass = 0; pass < 3; pass++) {
@@ -542,6 +530,18 @@ function initWalls() {
 	// 	walls.push(new Wall(new Vector(0, -1), new Vector(window.innerWidth, -1)))
 	// 	walls.push(new Wall(new Vector(0, window.innerHeight + 1), new Vector(window.innerWidth, window.innerHeight + 1)))
 	// }
+	{
+		const W = window.innerWidth, H = window.innerHeight
+		const edges = {
+			left: [new Vector(-1, -1), new Vector(-1, H + 1)],
+			right: [new Vector(W + 1, -1), new Vector(W + 1, H + 1)],
+			top: [new Vector(-1, -1), new Vector(W + 1, -1)],
+			bottom: [new Vector(-1, H + 1), new Vector(W + 1, H + 1)],
+		}
+		for (const side in edges) {
+			if (getConstraintFor(side) === "reflect") walls.push(new Wall(edges[side][0], edges[side][1]))
+		}
+	}
 	if (thisWorld.wallCount && thisWorld.wallGenerator) {
 		for (let k = 0; k < thisWorld.wallCount; k++) {
 			let [start, end, anchorSize] = thisWorld.wallGenerator(k)
@@ -556,24 +556,14 @@ function initWalls() {
 
 function initParticles() {
 	particles = []
-	let maxsize = getMaxParticleSize(thisWorld)
 	let count = thisWorld.particleCount || 0;
 	for (let k = 0; k < count; k++) {
 		let [size, position, velocity, mass] = thisWorld.particleGenerator(k);
 		particles.push(new Particle(size, position, velocity, mass, false, thisWorld.trailLength ? [position, position, thisWorld.trailLength] : [null, null, 0]));
 	}
 
-	cellsize = maxsize * buffer;
+	cellsize = getMeanParticleSize(thisWorld) * buffer;
 	worldGrid.cellsize = cellsize;
-	// particles.push(new Particle(30, new Vector(80, 120), new Vector(10, 10), 10))
-	// particles.push(new Particle(30, new Vector(13, 10), new Vector(10, 10), 3))
-	// particles.push(new Particle(30, new Vector(13, 10), new Vector(10, 10), -12))
-
-
-	// particles.push(new Particle(30, new Vector(13, 20), new Vector(40, 1), 1, false))
-	// particles.push(new Particle(30, new Vector(13, 30), new Vector(20, 10), 1, false))
-	// particles.push(new Particle(30, new Vector(13, 40), new Vector(20, 10), 1, false))
-	// particles.push(new Particle(30, new Vector(13, 50), new Vector(20, 10), 1, false))
 
 }
 
@@ -599,36 +589,29 @@ function populateIntersections(newWall) {
 	}
 }
 
-function getMaxParticleSize(world) {
+// Average particle diameter of a world;only to pick the grid cell size.
+// mean because outlier sizes wouldn't considerably affect typical performance
+function getMeanParticleSize(world) {
 	if (!world) return 10;
-	let maxSize = 0;
-	// check static particle first if it exists
+	const sizes = [];
 	if (typeof world.particleGenerator === "function" && world.particleCount > 0) {
 		for (let k = 0; k < world.particleCount; k++) {
 			let [size] = world.particleGenerator(k);
-			if (size > maxSize) maxSize = size;
+			sizes.push(size);
 		}
 	}
-
-	// then check dynamic emitters in constrainX and constrainY configurations
 	const checkEmitterConfig = (config) => {
 		if (!config || typeof config !== "object") return;
-		if (config.size !== undefined && config.size > maxSize) {
-			maxSize = config.size;
-		}
+		if (config.size !== undefined) sizes.push(config.size);
 		["left", "right", "top", "bottom"].forEach(side => {
-			if (config[side] && typeof config[side] === "object" && config[side].size !== undefined) {
-				if (config[side].size > maxSize) {
-					maxSize = config[side].size;
-				}
-			}
+			if (config[side] && typeof config[side] === "object" && config[side].size !== undefined) sizes.push(config[side].size);
 		});
 	};
-
 	checkEmitterConfig(world.constrainX);
 	checkEmitterConfig(world.constrainY);
-
-	return maxSize > 0 ? maxSize : 10;
+	if (!sizes.length) return 10;
+	const mean = sizes.reduce((a, b) => a + b, 0) / sizes.length;
+	return Math.max(mean, 4);
 }
 
 function setup() {
@@ -678,6 +661,13 @@ function startSimulation(world) {
 			try {
 				initWalls()
 				initParticles()
+				if (thisWorld.maxSpeed) {
+					window.maxParticleSpeed = thisWorld.maxSpeed
+					const slider = document.getElementById("max-speed")
+					const label = document.getElementById("max-speed-value")
+					if (slider) slider.value = thisWorld.maxSpeed
+					if (label) label.textContent = thisWorld.maxSpeed
+				}
 				if (typeof frameRate === 'function') frameRate(thisWorld.frameRate || 30)
 				if (typeof loop === 'function') loop()
 				updatePlayPauseBtn()
@@ -714,13 +704,13 @@ function windowResized() {
 }
 
 
-
+// boxes = [{ x, y, w, h, vals: [], drift }]
 let boxes = []
-const boxMetrics = [
-	{ label: "ρ", fn: Metrics.prototype.massDensity },
-	{ label: "v", fn: Metrics.prototype.bulkVelocity },
+const boxMetrics = [ // marker + function, each gets (particles inside, box) and returns a number
 	{ label: "T", fn: Metrics.prototype.temperature },
 	{ label: "P", fn: Metrics.prototype.pressure },
+	{ label: "v", fn: Metrics.prototype.bulkVelocity },
+	{ label: "ρ", fn: Metrics.prototype.massDensity },
 	{ label: "φ", fn: Metrics.prototype.packingFraction },
 ]
 function measureBoxes() {
@@ -729,7 +719,7 @@ function measureBoxes() {
 		const x2 = b.x + b.w, y2 = b.y + b.h
 		for (let i = 0; i < particles.length; i++) {
 			const p = particles[i]
-			if (p.rigid) continue // skip anchors
+			if (p.rigid) continue // skip wall anchors
 			if (p.position.x >= b.x && p.position.x <= x2 && p.position.y >= b.y && p.position.y <= y2) inside.push(p)
 		}
 		for (let k = 0; k < boxMetrics.length; k++) b.vals[k] = boxMetrics[k].fn(inside, b)
@@ -824,19 +814,26 @@ function emitParticle(side, config) { //spawn normal to emittor
 	const size = config.size || 10
 	const mass = config.mass || 1
 	const speed = config.velocity === undefined ? 5 : config.velocity
+	const span = config.span || [0, 1] //span in ratio
+	const t = span[0] + Math.random() * (span[1] - span[0])
 	let position, velocity
 	if (side === "left") {
-		position = new Vector(0, Math.random() * height)
+		position = new Vector(0, t * height)
 		velocity = new Vector(speed, 0)
 	} else if (side === "right") {
-		position = new Vector(width, Math.random() * height)
+		position = new Vector(width, t * height)
 		velocity = new Vector(-speed, 0)
 	} else if (side === "top") {
-		position = new Vector(Math.random() * width, 0)
+		position = new Vector(t * width, 0)
 		velocity = new Vector(0, speed)
 	} else {
-		position = new Vector(Math.random() * width, height)
+		position = new Vector(t * width, height)
 		velocity = new Vector(0, -speed)
+	}
+	const spread = config.spread || 0 // thermal energy
+	if (spread) {
+		velocity.x += (Math.random() - 0.5) * 2 * spread
+		velocity.y += (Math.random() - 0.5) * 2 * spread
 	}
 	return new Particle(size, position, velocity, mass, false, thisWorld.trailLength ? [position, position, thisWorld.trailLength] : [null, null, 0])
 }

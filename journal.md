@@ -1,3 +1,74 @@
+## edge walls, emitters with a range and a temperature, and a new set of experiments
+Date: 9 December 2026
+
+now walls are drawn at the edges for reflect instead of a velocity flip when the center of particle crossed.
+two problems. discs could sit half outside the screen, because only the centre was checked. and the impulse of the bounce went nowhere, which is the leak i had to patch in `absorbedMomentum` last time, and I was losing frames. the walls one pixel outside the screen.
+
+the old velocity flip in `applyConstraint` is still there, but nothing reaches it, because a centre can never get past a wall that is a radius in front of it
+
+an emitter used to spawn anywhere along its whole side. that means every jet is a wall of gas as tall as the screen, which is useless for anything that is not a uniform flow. now `span: [a, b]` limits it to that fraction of the side, from 0 (left or top end) to 1 (right or bottom end). in the engine it is one line: the random position along the side is `a + random * (b - a)` instead of `random`.
+
+where i use it:
+
+- injector diffusion: the fast jet is `span: [0.35, 0.65]`, only the middle 30% of the left side, and the two slow streams are `span: [0.1, 0.55]` on the top and bottom, only over the first half
+- the spray: the jet is `span: [0.565, 0.61]`, a thin band right above the floor, and the make-up air is `span: [0.2, 0.8]` on the top
+
+an emitter gives its particles exactly `velocity`, so a flow from an emitter is a cold beam, all particles go the same way at the same speed, with no random motion at all. that is not a gas. `spread` adds a random part to every velocity component, uniform in ±spread, on top of the drift. for a component uniform in ±s the mean square is `s²/3`, and in 2d the temperature is the energy per random degree of freedom, so `kT = s²/3`. a spread of 0.4 gives `kT = 0.053`, a random speed of about 0.3, tiny next to a drift of 6, so the nozzle is a nearly cold beam. a spread of 6 would give `kT = 12`, which is comparable to the energy of the beam itself (`½ · 6² = 18`). the point of having it is that i can choose between a beam (spread 0) and a gas where the flow is slower than the random motion (large spread), and the second is the only one where bernoulli can work the as usual. the nozzle and the venturi needed it.
+
+- the grid: a size 100 ball in a fluid of size 25 or less broke the grid. the cell was 1.6x the biggest particle, so one giant made every cell huge. my first fix was a special list of big particles tested against everything, and it was ugly. the real problem was that every particle looked as far as the biggest one could reach. now a pair is found from the larger particle (equal sizes go to the lower id), which only looks as far as its own contact distance, `1.6 * size`. a small particle never looks past its own size, and the cell size is only a speed knob, set to the mean size. each pair is found once, so the `indexOf` check (O(N) per pair) is gone. i tested it against brute force on random mixes of sizes, including 7 next to 100: no contact pair missed, none found twice.
+- two particles on exactly the same spot give a zero length normal, and the NaN then spreads through every collision it touches, so it is back as a nudge of 1e-6 in a random direction, which cant change anything visible. i had removed it earlier for the wall crash, but now since its updated i can put it back. 
+- max speed per experiment: `new World(..., frameRate, maxSpeed)` sets the speed that is drawn fully red when the experiment loads, and the slider can still change it. projectile 12, wall crash 17, spray 20, the rest 15. the arguments after `wallGenerator` are `shape, frameRate, maxSpeed`, and the 12 for the projectiles. i added this cause the colors initially looked about the spectrum but with these newer experiements a speed at one saturates at another. 
+
+
+### the new and changed experiments
+
+**wind tunnel** (was airfoil) and its HD version, and the **cylinder wake**: reflect on top and bottom, emitters with no capacity, so the flow never stops. the HD one is 7px particles with a bigger wing and 3x the wall points, so the surface is smooth for a particle that small, expect well over 10000 particles in flight. i changed the top and bottom from absorb to reflect, because i soon realized  although the depletion was higher, it was too unnatural and the reason for this was the top and bottom were absolute vaccum, and thus any moved air was not pressure from outside to push it back over the airfoil. and reflect too wasnt so accurate because it just contained the gas like a tunnel than ambient air. so i initially tried fixing it by making top and bottom as emitters of a slow gas, but it turned out terrible as it pushed much much more particles even if the speed was low, and essentially a worse form of a wall. what i needed was just ambient air around, which could be possible when the particles are very small and the wings and theres large room for it to diffuse over,  given a computer with more resources. for my computer though, i stuck with walls, reflect, so it shows more of a ground effect behaviour than a free flow. 
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107799009-q8pslh.png)
+in the HD i saw something i didn't initially in the regular, a skewed curved triangular wake boundary as a stagnation zone starting from the wingtip. this shape changed when i increased the temperature of the incoming gas, its edges become straighter and the triangle narrowed, with a higher velocity. 
+
+**projectile** (was fluid crash): a size 100, mass 100 ball at speed 12 into a fluid of size 25, mass 1, on a grid. there is no jitter, nothing overlaps at t = 0. the HD one is a mass 200 ball at speed 16 into about 12000 discs, sized at 94% of their cell so they are as tight as the grid allows. it took about 180 ms per frame in the headless engine, so it is the heaviest. the grid dissapates before it reaches. theres also this almost like a shockwave that travels through the fluid in the HD verison as it strikes, with a higher pressure and temperature. 
+
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107809369-o3uqs1.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107812131-2ibhh3.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107816125-h4ylqq.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107818992-18gbuq.png)
+
+**wall crash**: two hexagonal slabs of size 15 discs (30 columns) hitting at speed 12 each. total momentum is zero, so a box in the middle should read v near 0 while T and P go up: all the bulk kinetic energy has to become heat. max speed 17 because the fastest pieces are thrown out at about 40. there was no scientific reason to make this but it looks sick. 
+
+**nozzle**: i broke this one once. i rewrote it as a warm subsonic gas,(the numbers worked out on paper), and it showed nothing: slow warm gas is the same colour everywhere. the cold beam version is better to look at and it is not wrong. a slow cold beam (size 16, speed 6, spread 0.4) goes into the converging section, hits the walls and piles up into a dense gas before the throat. the beam's directed energy turns into random motion there, T goes up. through the throat the random motion turns back into directed motion and the gas comes out fast and sparse. measured, with a box over the full height:
+
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107791371-wr8vyl.png)
+so dense, slow and hot becomes fast and cooler, which is bernoulli, the pressure of the dense gas pushes it through. for continuity i counted the net number of particles crossing a vertical line per frame at x = 0.1, 0.2, ... 0.9 of the width: 5.21, 5.20, 5.20, 5.17, 5.17, 5.17, 5.17, 5.17, 5.16. constant to about 1%. and `ρ v A` from the boxes (number density x bulk speed x height of the channel) gives 5.2 before, 4.9 at the throat (height 0.3 of the screen) and 5.6 after. so continuity holds, the throat is 3.3x narrower, and the speed is 5x higher with the density 1.7x lower. one caveat: P in the box is only the ideal gas part, `n k T`, so in the dense gas it under reads, because most of the pressure there is discs pushing on each other. for hard discs in 2d it is more like `Z = (1 + φ²/8)/(1 − φ)²` times `nkT`, which is about 40 at φ = 0.89, still to do.
+
+**venturi spray**: a fast jet should draw a liquid out of a cup, like a paint sprayer. the first version was the nozzle with a hole in the floor of the throat and a reservoir below, and it drew out almost nothing, i measured it and it was the same as with the jet off. the reason: the flow in the throat is dense but slow, the fast gas after the throat is sparse, and a sparse jet has almost no collisions with anything, so it cant drag liquid along. a low pressure is not enough, the liquid also has to be hit. the version that works: a thin, slow ambient gas fills the box, a narrow dense jet (size 9, speed 20) comes out of a short pipe just above a floor, over the open top of a cup of slow bigger particles (size 18, 60% filled). two things pull the liquid out: the jet drags the surface of it along with it (momentum exchange), and it sweeps the air away over the cup so the pressure there is lower than the pressure from below. over 600 frames (20 s) the cup goes from 98 to 19 liquid particles with the jet on (83, 58, 37, 19 at 150, 300, 450, 600 frames), and to 86 with the jet off, which is only the leak from thermal motion. so about 80 particles drawn out where thermal motion alone loses 12. the liquid is blue (slow) and turns red as the jet carries it off. the jet spray is akin to a very hot gas that is cooled dramatically by giving kinetic energy. therefore it gets very hot as it diffuses with atmoshphere
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107822040-e72dvt.png)
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107824293-6go638.png)
+
+**injector diffusion**: before, a wall of fast gas hit a wall of slow gas along the whole height, which is a mess. now a narrow jet (size 18, speed 14) comes in from the middle of the left side, into a chamber fed with slow fluid (size 14, speed 3) from the top and bottom over the first half, using `span`. same mass, only the size differs, so the size shows which is which and the colour shows the speed. the jet drags the slow fluid along (a shear layer), the fast layer thins and slows down, the slow fluid speeds up.
+
+**shape packing**: one experiment now. a circle svg with 6 sides is a hexagon that fits 331 discs exactly (a hexagonal number, `1 + 3k(k+1)` with k = 10). with k rings of discs of diameter d the centres span a hexagon of side `k d`, and the walls must stand d/2 further out from each edge, which is an apothem, so the side is `L = k d + d/√3` (plus 2% slack, so it doesnt jam). a hexagon inscribed in a circle has its side equal to the radius, so the circle has radius L. raising the path density adds sides and walks the container towards a circle, the crystal has to rearrange. read φ off a box, the limit is `π/(2√3) = 0.9069`.
+this was essentially from the  log #171
+
+**crystal lattice**: 515 discs of size 60 again, filling the screen, but now in a container with rounded corners, radius of curvature 3 particle diameters (180px), 44 short walls (the 4 straight sides and 40 pieces of arc), anchor size 0 so there are no bumps at the joints. a sharp corner is where a lattice jams, with a round one the rows have to bend. i thought this would make the particles much more free to rearrange. earlier this locking into a rectangle screen was not a problem because the particles escaped behind the walls for it could not flip velocity. but now there there is a wall class, it cannot trespass it [perhaps this was a sign that my tunnelling fix working too well XDD]. theparticles have some initial thermal energy so they if not settled into a hexagon packing move the gaps around until its settled and its a different show each time. 
+
+**explosion**: core radius 10, 300 particles at speed 20 to 30 into a calm gas of 1100. it starts heavily overlapped, so it also pushes itself apart. older was a much crude asymmetric mess exploding into the vaccum.
+
+
+i also added a circle wake, though i initially felt redundant because anyone could just replace the svg in the airfoil wind tunnel and add whatever svg they need, but then I thought it'd be nice to have a comparison of different wakes, and the idea that the circle svg could be reduced to any regular polygon just nailed it down, for now one could test a lot of shapes without changing or downloading svgs. 
+![image.png](https://cdn.jsdelivr.net/gh/voidconsole/assets/2026/12/13/176-1797107795683-66851d.png)
+
+
+i removed energyline for it did not add new insights and i made phase wave adapt to full screen.
+    
+i also noticed that the rnd() is only [0,1) and i had correctly removed 0.5 from it but in some experiments i had forgotten to, so patched. it was why the there was a forward bias in the fluid crash. 
+
+and in the help window, added sections for drawing walls with the mouse, for the observation regions (ctrl+drag, the five numbers, esc), for regional emitters (`span`, `spread`) and for `maxSpeed` in the World constructor. and i added elaborate comments for the world generators for easy usage for any tinkerer. 
+
+- i still havent added the collision term in the pressure compute, so dense gases deviate
+i could analyse the deviation but then i realized in the same amount of time i might as well just fix it.
+
+---
+
 ## added regional quantitiative analysis tool
 
 so far everything in the engine has been eyeballed. i look at the colours, i say "that looks like a shock", and thats the whole measurement. i wanted to actually read numbers off the fluid, so i added boxes. hold ctrl, drag, and a dashed rectangle appears. you can draw as many as you want, esc clears them. everything outside the boxes is tinted darker so the inside stands out, and each box gets a small readout with 5 numbers: ρ, v, T, P and φ, plus an arrow showing which way the bulk of the fluid is moving.
