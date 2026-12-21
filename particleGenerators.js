@@ -20,10 +20,10 @@ class World {
 // temperature), see the Help window.
 
 // Heat transmission wave and pressure
-// What this setup really does: the position is random over the whole screen, but a particle that lands in
+// The position is random over the whole screen, but a particle that lands in
 // x < 500 is moved right by 400. So everything ends up at x > 400, and the strip x in [400, 900] is
 // twice as dense as the gas beyond it (x in [900, 1200]). The two velocity branches are the same: each
-// component of the velocity is random with a zero mean (x in +-5, y in +-0.5), so the gas is hot along x
+// component of the velocity is random with a zero mean (y in +-0.5), with a forward bias in x, so the gas is hot along x
 // and cool along y. The dense strip expands into the sparse gas on its right, which is a pressure wave,
 // and the extra random motion along x spreads out as a heat front. Size 50 is big, so the particles are
 // close to jammed in the dense strip and the pressure there is far above the ideal gas value. Put a box
@@ -32,15 +32,15 @@ function heatWaveGen(index) {
 	let rnd = () => Math.random()
 	let w = window.innerWidth
 	let h = window.innerHeight
-	let size = 50
+	let size = 50	
 	let mass = 1
 	let position = new Vector(rnd() * w, rnd() * h)
 	let velocity
 	if (position.x > 500) {
-		velocity = new Vector((rnd() - 0.5) * 10, rnd() - 0.5)
+		velocity = new Vector((rnd()) * 10, rnd() - 0.5)
 	} else {
 		position = new Vector(position.x + 400, position.y)
-		velocity = new Vector((rnd() - 0.5) * 10, rnd() - 0.5)
+		velocity = new Vector((rnd()) * 10, rnd() - 0.5)
 	}
 
 	return [size, position, velocity, mass]

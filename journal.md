@@ -1,3 +1,29 @@
+## blocked energy transfer through walls
+in the heatwave demo I had accidentally removed the intential bias, when dealing with the rnd() - 0.5 for it gave the wave a direction making it propagate there instead of in both sides, making it more visual. i added the directional bias back.
+
+bug: since the walls are thin, when two fast particles (or atleast 1) collide a wall from opposite sides at the same time at the exact same spot, there is a moment before the backoff pulls a tunnelling ball, where the two particles collide, transfering energy to the slower particle.
+a simple fix would be to just draw two spaced walls where there would be one but that felt like a duct tape solution and I didn't really like the thought of it.
+what i did was just add a function that checks if theres a wall between any 2 given input particles' ghosts, and if so, it sets a flag to prevent collision between the two.
+```js
+	if (a.rigid || b.rigid) return false
+	const dx = a.position.x - b.position.x
+	const dy = a.position.y - b.position.y
+	const touch = (a.size + b.size) / 2
+	if (dx * dx + dy * dy >= touch * touch) return false // not touching, collide() does nothing anyway
+	const minX = Math.min(a.ghost.x, b.ghost.x), maxX = Math.max(a.ghost.x, b.ghost.x)
+	const minY = Math.min(a.ghost.y, b.ghost.y), maxY = Math.max(a.ghost.y, b.ghost.y)
+	for (let i = 0; i < walls.length; i++) {
+		const w = walls[i]
+		if (maxX < w.minX || minX > w.maxX || maxY < w.minY || minY > w.maxY) continue // cheap reject
+		if (ops.intersect(a.ghost, b.ghost, w.start, w.end)) return true
+	}
+	return false
+```
+kudos to [@karansaini](https://github.com/artistkaransaini) (one of the friends I sent this to test) for finding this bug and reporting it. specifically, they found it in venturi spray when they blocked the high energy jet with a wall creating an extremely pressurized hot gas chamber which, being made of thin walls, and slow outer gas particles colliding on the outside of this chamber's walls, would gain high velocity, shooting off once colliding with the wall.
+they initially thought this was tunneling, but that shouldn't be possible, for i had already cured all tunnelling, and i was relived to see that it was just energy leakage. this probably went unnoticed because this could not happen in the older experiments, but only in the new ones where a chamber can have gases inside and outside a chamber and very different velocities. 
+
+also updated the readme for the new changes, and added the older logs, and patched missing images. 
+
 ## edge walls, emitters with a range and a temperature, and a new set of experiments
 Date: 9 December 2026
 
@@ -191,8 +217,8 @@ https://github.com/user-attachments/assets/935d9b88-cc0e-4247-b204-7913f082439f
 
 
  I think I'll make this a playable experiment as well.
----
 
+---
 
 ## finally, lastly eradicated tunnelling 
 Date: 20 November 2026 7:12 AM
@@ -1122,3 +1148,158 @@ Future Updates:-
 5:56PM, 14 June 2026
 
 colliding 2 particles with infinite mass produces NaN
+
+
+
+## equal-mass limits, massive particles, random walk, and lattice/swarm worlds
+
+Date: 14 June 2026 to 26 June 2026
+
+so far, all the particles had been of the same mass—right up until mid-June when i started adding massive behaviour to particles, a random walk generator (`added massive behaviour to particles`, `added a new generator code of a random walk`, Jun 14), lattice generator worlds and inverted swarm densities (`added a lattice generator world`, `inverted densities of the swarm`, Jun 15), and then trails with harmonic backoff (`added support for trails, and harmonic backoff`, Jun 26).
+
+---
+
+## native rendering, free-moving gases, `blowover` / `energyline`, and the `World` class
+
+Date: 28 April 2026 to 1 May 2026
+
+then immediately i started adding a lot more particles, randomly spawning from the left and wrapping around at a velocity under conditions i can tune, and i had to switch to a native renderer for certainly my browser could not handle a thousand divs changing 60 times a second (`simulated fluids!!`, `upgraded the rendering engine`, `added HD render of collision` across late April and May 1). i started with a few experiments, for i wanted to see fluid properties, mainly i wanted to see speeding up by compression but i did not yet invent walls so i only had free moving gases. so the next thing i wanted to see was fast moving fluid sucking up the slow moving fluid, and thus blowover and energyline were made, which is basically a fast moving red gas blowing over a cold blue slow gas, and i was delighted to see that visually the blue gases' top layer seemed to get sucked into the top and thus lower and slower and the total gas coming to a speed in between the two. `[code and git commit]`
+
+i realized i should have these experiments saved and on the website itself, so one can switch between them without having to code, so i made a quick menu and the experiments selectable (`added different world generators`, `added GUI controls`). i made a `World` class and it had all the properties of that world, or basically the initial conditions of the experiment. `[#1cb6358]`
+
+then i was just having fun with making explosions, colliding together walls at high speeds, just trying to see how far i can push what i had created. another thing i tried was a phenomena i was very fascinated with, when you move your finger into a liquid which has a surface covered with fine powder, as in it is rheoscopic, and you can see the currents, when you push an object through it, you can see vortexes on either side where the projectile enters, curling outwards and rolling back on itself. so i tried that, and obviously i wouldn't get it because my particles were too large, but i still had a cool effect when a small condensed pack of fast moving particles hit a lot of slowed down fluid, the boundary phenomena is interesting, like a projectile entering a boundary or like a fluid collision. just out of curiosity, i just scaled this up with 10000 particles, and my frame rate was only 1fps, but when i let it sit and waited, i noticed the particles barely moving outwards and curling back after the collision, it might as well be confirmation bias, but the slightest hint of it behaving like the outermost layer of a vortex brought euphoria.
+
+---
+
+## accidental "quantum" mode
+
+Date: 24 May 2025 3:07 AM
+
+while i was trying to organize the code i moved a condition from a child loop to a parent `[code]` and what followed rocked me to my core. 2 of my particles just randomly seemed to be connected by an invisible force, always staying the same distance, and it was like a rigid connection—when one particle collided the other was affected as well. and most insanely, if the other particle was hit perpendicular to this invisible connection, then the system of the 2 would spin?????? what? i was not sure how this was even possible, i did not even program angular velocity or anything in the code at all. the third particle seemed to be strangely attracted to this system, like a 3 body gravity, and spontaneously vibrating? was it a fluke? no. the same code i recreated it and it did it again and again. was this another message from the universe? perhaps a step toward the unified theory by linking quantum entanglement and multi body gravity? probably not. but then again, i do not know. i archived this and the older version as is and saved it in `voidconsole/collision`, and added a switch which swaps the source files in real time, for if i were to come back to this message. this still used the custom div renderer i built. technically, this was caused 
+
+
+---
+
+## deriving 2d collisions, polyparticles
+
+Date: 14 May 2025 to 20 May 2025
+
+then i moved onto the problem of 2 particles colliding (`Added 2 Dimentionality`, May 14), and initially i tried to extrapolate from my 1d solver, but no matter what i tried, it didn't seem to work fine. then i just started watching a lot and lot of videos of nothing but two balls colliding, to deepen my intuition, and then i started drawing frames in my notebook filling several pages as i tracked the vectors of velocities and positions, mostly just by drawing out vectors as arrows, and then finding their relations as they collided by drawing out their resultant vectors after operations etc. so after a while, what i found out was we first take the relative velocity of the 2 by subtracting one from the other, then, from the 2 position vectors compute the unit normal from one to the other, and dot it with the relative velocity to see how much velocity is in the direction of the normal, and then this velocity, i subtracted from one particle and added to the other, just like i had found out from my 1d collisions. `[images]` the condition for collision was straightforward, which is when the difference in position vectors between them's magnitude is less than their sum of radii. then i coded that in, 
+``` 
+collide(other) {
+            if (dist(this, other) <= this.size / 2 + other.size / 2) {
+                var normal = new Vector(
+                    (other.position.x - this.position.x) /
+                        Math.hypot(
+                            other.position.x - this.position.x,
+                            other.position.y - this.position.y
+                        ),
+                    (other.position.y - this.position.y) /
+                        Math.hypot(
+                            other.position.x - this.position.x,
+                            other.position.y - this.position.y
+                        )
+                )
+                var relative = new Vector(
+                    this.velocity.x - other.velocity.x,
+                    this.velocity.y - other.velocity.y
+                )
+                var influence = relative.x * normal.x + relative.y * normal.y
+
+            this.velocity.sub(delta)
+            other.velocity.add(delta)
+            console.log("Collide")
+                var delta = new Vector(
+                    influence * normal.x,
+                    influence * normal.y
+                )
+
+                this.velocity.sub(delta)
+                other.velocity.add(delta)
+                console.log("Collide")
+            }
+```
+ and there, i had my first 2d collision after 3 weeks of trying to make it. `[videos]`
+from there i also added polyparticle support across 1d and 2d and experimented with "quantum mode" / quantum collisions (`added 2dimensionality` around May 14)[https://github.com/voidconsole/collision/commit/2ec0c1f531fea17b9f7d3b09549c4d97e5d0c40b]
+
+
+---
+
+## monodimensional collisions
+
+Date: 26 February 2025 to 13 March 2025
+
+i started with the simplest subproblem i could start with: 2 balls colliding head-on. i knew the answer to this and how to solve for this using physics laws, but i did not do that. i drew diagrams and many frames, and in each frame i drew the vectors and saw how they behaved as they progressed through the solution. so i figured out vectorially the velocities just flip, and i made a simulation of it—2 balls colliding, then extended it to a 1d linear newton's cradle. tangentially, the idea of many javascript engines already had many structures inbuilt and collision solvers built-in and i hated the thought of that. so i was using canvas but then i was like why not build my own rendering engine, and just out of pure chaos, i built a 2d renderer that had draw functions and animations, and the particles were actually HTML divs with a background color and they actually collided, with a frame rate of 30 fps i made using the browser's clock. `[code]` so the position of those elements in html updated in real time. what took me a while to figure out was deleting the old objects which were rendered on the older frame to not overload the browser with divs as time passed. (this became `voidconsole/custom-canvas`, which i spun into a separate repo in jan even though i made it much earlier).
+
+(commits from 26 Feb to mar 13 )[https://github.com/voidconsole/collision/commits/void]
+(cradle)[https://www.instagram.com/p/DdcDXDxziSf/]
+
+
+---
+
+## reinventing air from first principles, vectors, and the custom div renderer
+
+Date: 19 January 2025 to 13 March 2025
+i had been studying fluid mechanics and recently exploring quantum field thoery, and i was just staring at nature when i think it was perhaps a cold breeze when a leaf unmoored from its twig and caught my gaze. at first it swayed like a ride at a carnival, then twisted into a swift spin, its steady descent reminding me of da vinci's vite aerea.
+
+i found myself thinking about the air guiding it-the kind of flow we try to capture with the navier-stokes equations, whose global smoothness in three dimensions is still unsolved. nature certainly doesn't care about our inability to solve it, though. i got lost in the molecules, the atoms and their electron clouds, and the idea that every subatomic particle is just a wave pulse in underlying fields: invisible, infinite oceans permeating everything.
+
+when the leaf struck the ground, i was struck too. the fields and quarks knew nothing about this falling leaf's dance, yet somehow they conspired to make it happen. i like to think moments like these are kindling from the universe. right then, i knew i wanted to build it myself: to see how mere particles, amassed, can give rise to behaviour so extraordinarily complex.  i immediately had this intrinsic primal pull to want to just reinvent air by creating atoms, and then see if just by making these simple particles colliding with each other can create anything even close to a fluid. 
+came home and opened a blank js file, and before anything, i created "vectors" as classes: defined them, gave them properties of vectors, and defined how they should "add" or subtract. i also created a particle class with its radius, and defined what position or velocity mean using those vectors i defined—essentially how velocity should be added to the position vector. 
+
+```
+class Vector {
+    constructor(x, y) {
+        this.x = x
+        this.y = y
+    }
+
+    add(v) {
+        this.x += v.x
+        this.y += v.y
+    }
+    sub(v) {
+        this.x -= v.x
+        this.y -= v.y
+    }
+}
+function dist(a, b) {
+    return Math.floor(
+        ((a.position.x - b.position.x) ** 2 +
+            (a.position.y - b.position.y) ** 2) **
+            (1 / 2)
+    )
+}
+
+class Particle {
+    constructor(size, position, velocity) {
+        this.size = size
+        this.position = position
+        this.velocity = velocity
+        this.color =
+            "#" +
+            ((Math.random() * 0xffffff) << 0).toString(16).padStart(6, "0")
+    }
+    display() {
+        ellipse(
+            this.position.x,
+            this.position.y,
+            this.size,
+            this.size,
+            this.color
+        )
+    }
+
+    move() {
+        if (this.position.x > root.clientWidth || this.position.x < 0) {
+            this.velocity.x = -this.velocity.x
+        }
+        if (this.position.y > root.clientHeight || this.position.y < 0) {
+            this.velocity.y = -this.velocity.y
+        }
+        this.position.add(this.velocity)
+    }
+```
+
+then for the first step of how to make 2 particles collide: all my knowledge went only till how point masses would collide with conservation of energy and momentum, and they were more in a scalar form. what i needed was given 2 velocity vectors + the position vectors of 2 particles and their radii, what would be the 2 velocity vectors after the collision. i looked up many physics textbooks i could get my hands on, but they either assumed point masses or did not do a general vector form, and if they did, they had like a large formula which when inputted all the parameters would just return the output velocity. the idea of using that to resolve collisions in my code seemed wretched to me, like taking out all life in it. so then i set myself that i will derive everything myself, and not look up to any solutions nor use any "formulas" or algorithms, but rather follow where logic takes me.
+

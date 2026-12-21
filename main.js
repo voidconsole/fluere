@@ -141,11 +141,13 @@ class Wall {
 		this.direction = ops.unit(this.wall)
 		this.normal = new Vector(-this.direction.y, this.direction.x)
 		this.length = ops.magnitude(this.wall)
+		this.minX = Math.min(start.x, end.x); this.maxX = Math.max(start.x, end.x)
+		this.minY = Math.min(start.y, end.y); this.maxY = Math.max(start.y, end.y)
 		particles.push(new Particle(anchorSize, this.start, new Vector(0, 0), 1, true))
 		particles[particles.length - 1].display()
 		particles.push(new Particle(anchorSize, this.end, new Vector(0, 0), 1, true))
 		particles[particles.length - 1].display()
-		this.momentum = new Vector(0,0)
+		this.momentum = new Vector(0, 0)
 	}
 
 	display() {
@@ -454,6 +456,23 @@ function lerpBetween(value, fromLow, fromHigh, toLow, toHigh) {
 function getDist(a, b) {
 	return Math.hypot(a.position.x - b.position.x, a.position.y - b.position.y)
 }
+
+function wallBetween(a, b, walls) {
+	if (a.rigid || b.rigid) return false
+	const dx = a.position.x - b.position.x
+	const dy = a.position.y - b.position.y
+	const touch = (a.size + b.size) / 2
+	if (dx * dx + dy * dy >= touch * touch) return false // not touching, collide() does nothing anyway
+	const minX = Math.min(a.ghost.x, b.ghost.x), maxX = Math.max(a.ghost.x, b.ghost.x)
+	const minY = Math.min(a.ghost.y, b.ghost.y), maxY = Math.max(a.ghost.y, b.ghost.y)
+	for (let i = 0; i < walls.length; i++) {
+		const w = walls[i]
+		if (maxX < w.minX || minX > w.maxX || maxY < w.minY || minY > w.maxY) continue // cheap reject
+		if (ops.intersect(a.ghost, b.ghost, w.start, w.end)) return true
+	}
+	return false
+}
+
 function triangulate(colliders, contraints) {
 	// for (let i = 0; i < colliders.length; i++) {
 	// 	for (let j = i + 1; j < colliders.length; j++) {
@@ -496,7 +515,10 @@ function triangulate(colliders, contraints) {
 	for (let i = 0; i < colliders.length; i++) {
 		const p1 = colliders[i]
 		const nearby = worldGrid.getNearby(p1) // only smaller (or equal, lower id)
-		for (let j = 0; j < nearby.length; j++) p1.collide(nearby[j])
+		for (let j = 0; j < nearby.length; j++) {
+			if (wallBetween(p1, nearby[j], contraints)) continue
+			p1.collide(nearby[j])
+		}
 	}
 	// Repeat final wall passes so a particle pushed through a corner is resolved again
 	for (let pass = 0; pass < 3; pass++) {
